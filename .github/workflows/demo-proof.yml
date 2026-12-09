@@ -28,11 +28,11 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Capture screenshot of running app
         run: |
-          cat > /tmp/capture.mjs <<'EOF'
+          cat > capture.mjs <<'EOF'
           import { spawn } from 'node:child_process';
           import { mkdir } from 'node:fs/promises';
           import { chromium } from 'playwright';
-          const server = spawn('npm', ['run', 'preview', '--', '--host', '127.0.0.1', '--port', '4321'], { stdio: 'inherit' });
+          const server = spawn('npm', ['run', 'preview', '--', '--host', '127.0.0.1', '--port', '4321'], { stdio: 'inherit', detached: true });
           const waitForServer = async () => {
             for (let i = 0; i < 60; i++) {
               try {
@@ -64,10 +64,10 @@ jobs:
             console.log('Captured bookmark', urlAfter, slugAfter);
             await browser.close();
           } finally {
-            server.kill('SIGTERM');
+            try { process.kill(-server.pid, 'SIGTERM'); } catch {}
           }
           EOF
-          node /tmp/capture.mjs
+          node capture.mjs
           ls -lh submission/demo-proof.png
       - name: Commit screenshot
         run: |
