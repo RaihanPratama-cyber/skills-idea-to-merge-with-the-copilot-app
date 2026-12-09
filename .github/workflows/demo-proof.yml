@@ -1,0 +1,78 @@
+name: Capture demo proof
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  capture:
+    name: Capture demo proof
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build app
+        run: npm run build
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Capture screenshot of running app
+        run: |
+          cat > /tmp/capture.mjs <<'EOF'
+          import { spawn } from 'node:child_process';
+          import { mkdir } from 'node:fs/promises';
+          import { chromium } from 'playwright';
+          const server = spawn('npm', ['run', 'preview', '--', '--host', '127.0.0.1', '--port', '4321'], { stdio: 'inherit' });
+          const waitForServer = async () => {
+            for (let i = 0; i < 60; i++) {
+              try {
+                const response = await fetch('http://127.0.0.1:4321/');
+                if (response.ok) return;
+              } catch {}
+              await new Promise((resolve) => setTimeout(resolve, 1000));
+            }
+            throw new Error('Preview server did not start');
+          };
+          try {
+            await waitForServer();
+            const browser = await chromium.launch();
+            const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 });
+            await page.goto('http://127.0.0.1:4321/', { waitUntil: 'networkidle' });
+            await page.fill('#url', 'https://github.com/skills');
+            await page.getByRole('button', { name: 'Add bookmark' }).click();
+            await page.locator('.bookmark .slug').waitFor();
+            const slugBefore = await page.locator('.bookmark .slug').innerText();
+            if (!/^mona-[a-z0-9]+$/.test(slugBefore)) throw new Error('Unexpected slug: ' + slugBefore);
+            await page.reload({ waitUntil: 'networkidle' });
+            await page.locator('.bookmark .slug').waitFor();
+            const slugAfter = await page.locator('.bookmark .slug').innerText();
+            const urlAfter = await page.locator('.bookmark .url').innerText();
+            if (slugAfter !== slugBefore) throw new Error('Bookmark did not persist across reload');
+            if (!urlAfter.includes('https://github.com/skills')) throw new Error('Original URL not shown: ' + urlAfter);
+            await mkdir('submission', { recursive: true });
+            await page.screenshot({ path: 'submission/demo-proof.png', fullPage: true });
+            console.log('Captured bookmark', urlAfter, slugAfter);
+            await browser.close();
+          } finally {
+            server.kill('SIGTERM');
+          }
+          EOF
+          node /tmp/capture.mjs
+          ls -lh submission/demo-proof.png
+      - name: Commit screenshot
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add submission/demo-proof.png
+          git commit -m 'docs: add demo proof screenshot'
+          git push
